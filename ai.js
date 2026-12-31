@@ -77,6 +77,7 @@ const AI = (() => {
     const t = { ...c, labs: (c.labs || []).filter(r => r.code && r.value !== '') };
     for (const k of TEXTS) t[k] = mask((c[k] || '').trim());
     t.masked = TEXTS.some(k => t[k] !== (c[k] || '').trim());
+    t.meds = (c.meds || []).filter(r => r.name).map(r => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, mask(v || '')])));
     t.tags = signs(t);
     const miss = [], film = isFilm(c);
     if (c.kind === '影像診斷科' && !c.img) miss.push('要判讀的影像');
@@ -89,6 +90,7 @@ const AI = (() => {
     else if (t.labs.some(r => !r.lo || !r.hi)) miss.push('部分檢驗項目的參考範圍');
     if (!t.tests) miss.push('其他檢查與結果');
     if (!t.tried) miss.push('試過的處置與反應');
+    if (t.tried && !t.meds.length) miss.push('用藥明細：藥名、劑量、頻率、用了多久');
     if (!t.ruled) miss.push('已經排除的可能');
     if (t.tags.includes('貧血') && !t.files?.some(f => f.img) && !t.labs.some(r => r.code === 'RETIC')) miss.push('網狀紅血球（RETIC）');
     if (c.kind === '皮膚科' && !c.img) miss.push('患部照片');
@@ -168,11 +170,32 @@ const AI = (() => {
   }
 
   // 通知誰：只看有沒有進修這一科
-  const recommend = (q, vets, library, me) => vets.filter(v => v.id !== me && v.skills.includes(q.kind)).map(v => ({ v, why: [`進修：${v.skills.join('、')}`] }));
+  const recommend = (q, vets, library, me) => vets.filter(v => v.id !== me && v.skills.includes(q.kind)).map(v => ({ v, why: [`進修科別：${v.skills.join('、')}`] }));
+
+  // 找文獻：把病例關鍵字換成英文，到 PubMed 搜尋。排前面的比較專一，優先使用
+  const EN = { '腎上腺結節': 'adrenal gland neoplasms', '低血鉀': 'hypokalemia', '骨髓抽吸無法判讀': 'bone marrow', '單一肺結節': 'lung neoplasms', '感染反覆': 'pyoderma', '頭部傾斜': 'vestibular diseases', '抽搐': 'epilepsy', '血鈣偏高': 'hypercalcemia', '嗜酸性球發炎': 'eosinophilia', '嗜酸性球偏高': 'eosinophilia', '血小板偏低': 'thrombocytopenia', '貧血': 'anemia', '搔癢': 'pruritus', '高血壓': 'hypertension', '腦脊髓液異常': 'cerebrospinal fluid', 'MRI 有顯影病灶': 'magnetic resonance imaging', '共濟失調（走路不穩）': 'ataxia', '脫毛': 'alopecia', '跛行': 'lameness', '呼吸變快或喘': 'dyspnea', '咳嗽': 'cough', '腎指數偏高': 'chronic kidney disease', '肝指數偏高': 'liver diseases', '抗藥性細菌': 'drug resistance', '多喝多尿': 'polyuria', '發燒': 'fever', '體重下降': 'weight loss' };
+  const NCBI = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/';
+  async function papers(c, n = 5) {
+    const has = signs(c), words = [...new Set(Object.keys(EN).filter(k => has.includes(k)).map(k => EN[k]))].slice(0, 3);
+    const term = ws => [c.species === '貓' ? 'cats[mh]' : 'dogs[mh]', 'veterinary[sh]', '"last 10 years"[dp]', ...ws].join(' AND ');
+    const url = ws => 'https://pubmed.ncbi.nlm.nih.gov/?term=' + encodeURIComponent(term(ws));
+    const get = async (p, q) => { const r = await fetch(NCBI + p + '?' + new URLSearchParams({ db: 'pubmed', retmode: 'json', ...q }), { signal: AbortSignal.timeout(12000) }); if (!r.ok) throw new Error(r.status); return r.json(); };
+    let ws = words, ids = [], count = 0;
+    if (!words.length) return { words, list: [], count, url: url(words) };
+    try {
+      for (; ws.length; ws = ws.slice(0, -1)) { // 太少就少放一個關鍵字再找
+        const r = (await get('esearch.fcgi', { retmax: n, sort: 'relevance', term: term(ws) })).esearchresult; ids = r.idlist || []; count = +r.count || 0;
+        if (ids.length >= 3 || ws.length === 1) break; await new Promise(r => setTimeout(r, 400));
+      }
+      if (!ids.length) return { words: ws, list: [], count, url: url(ws) };
+      const s = (await get('esummary.fcgi', { id: ids.join() })).result, txt = h => new DOMParser().parseFromString(h || '', 'text/html').body.textContent;
+      return { words: ws, count, url: url(ws), list: ids.filter(i => s[i]?.title).map(i => ({ title: txt(s[i].title), journal: s[i].source, year: (s[i].pubdate || '').slice(0, 4), url: `https://pubmed.ncbi.nlm.nih.gov/${i}/` })) };
+    } catch { return { words: ws, list: [], count: 0, error: true, url: url(ws) }; }
+  }
 
   // 結案草稿：只整理討論中出現過的內容，並標明是誰說的
   function draft(post, nameOf) {
     return { learn: post.replies.filter(r => r.by !== post.vet && r.type !== 'ask').map(r => `${nameOf(r.by)}：${[r.text, r.next && `下一步：${r.next}`, r.risk && `注意：${r.risk}`].filter(Boolean).join(' ')}`).join('\n') };
   }
-  return { concepts, signs, mask, tidy, search, searchText, recommend, draft };
+  return { concepts, signs, mask, tidy, search, searchText, recommend, papers, draft };
 })();
