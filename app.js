@@ -4,13 +4,22 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': 
 const KEY = 'vet-help-proto-v3';
 const DISC = '本作品提供之資訊僅供輔助參考，不能取代獸醫師之診斷、治療或專業建議。貓犬之健康與營養需求可能因個體狀況而異，如有健康疑慮或需要調整飲食與照護方式，請諮詢合格獸醫師。';
 const VETS = [
-  { id: 'lin', name: '林醫師', skills: ['一般門診'], intro: '一般門診' },
-  { id: 'chen', name: '陳醫師', skills: ['影像判讀'], intro: '影像判讀' },
-  { id: 'chang', name: '張醫師', skills: ['狗科', '檢驗報告'], intro: '犬科、內科' },
-  { id: 'huang', name: '黃醫師', skills: ['貓科', '皮膚外觀'], intro: '貓科、皮膚' },
-  { id: 'wu', name: '吳醫師', skills: ['神經行為'], intro: '急診、神經' }
+  { id: 'lin', name: '林醫師', skills: [] },
+  { id: 'chen', name: '陳醫師', skills: ['影像診斷科', '腫瘤科'] },
+  { id: 'chang', name: '張醫師', skills: ['血液科', '內分泌科'] },
+  { id: 'huang', name: '黃醫師', skills: ['皮膚科', '呼吸科'] },
+  { id: 'wu', name: '吳醫師', skills: ['神經科', '急診加護科'] }
 ];
-const KINDS = ['影像判讀', '檢驗報告', '皮膚外觀', '神經行為', '其他'];
+// 獸醫都是全科，所以只列另外進修的科別
+for (const v of VETS) v.intro = v.skills.length ? `進修：${v.skills.join('、')}` : '';
+// 科別參照臺大動物醫院的門診與科室。台灣沒有法規統一的獸醫專科，這裡只用來分類
+const DEPTS = {
+  '內科系': ['一般內科', '心臟科', '呼吸科', '消化科', '腎臟泌尿科', '內分泌科', '血液科', '腫瘤科', '神經科', '皮膚科', '生殖科'],
+  '外科系': ['軟組織外科', '骨科', '眼科', '牙科'],
+  '其他': ['影像診斷科', '急診加護科', '復健及整合醫學科']
+};
+const KINDS = Object.values(DEPTS).flat();
+const inUse = list => KINDS.filter(k => list.some(c => c.kind === k)); // 只列出有病例的科
 // 示範帳號：只用來切換畫面。密碼寫在網頁裡，沒有保護作用，正式版要改由伺服器驗證。
 const DEMO_PW = 'demo1234';
 const ACCOUNTS = [...VETS.map(v => ({ id: v.id, name: v.name, role: v.intro })), { id: 'owner', name: '示範飼主', role: '飼主' }];
@@ -25,6 +34,9 @@ let S;
 const topUp = () => { for (const p of SEED.posts) if (!S.posts.some(x => x.id === p.id)) S.posts.push(structuredClone(p)); };
 try { S = { ...fresh(), ...JSON.parse(localStorage.getItem(KEY)) }; } catch { S = fresh(); }
 topUp();
+// 之前存的病例用舊分類，換成科別
+const OLD = { '影像判讀': '影像診斷科', '檢驗報告': '一般內科', '皮膚外觀': '皮膚科', '神經行為': '神經科', '其他': '一般內科' };
+for (const c of [...S.posts, ...S.added, S.draft].filter(Boolean)) if (OLD[c.kind]) c.kind = SEED.posts.find(p => p.id === c.id)?.kind || Object.values(DEMOS).find(d => d.symptoms === c.symptoms)?.kind || OLD[c.kind];
 // 之前快篩只有數值欄時，陰性、陽性可能填在別格，搬到結果
 S.files.filter(f => f.type === '快篩').forEach(f => f.rows.forEach(r => { if (!r.value) { const k = ['unit', 'lo', 'hi'].find(k => /[陰陽]性/.test(r[k])); if (k) { r.value = r[k]; r[k] = ''; } } }));
 S.files.forEach(f => { if (f.state === 'reading') f.state = ''; }); // 上次讀到一半就關掉的，改成看照片
@@ -58,7 +70,7 @@ const part = (t, x) => x ? `<section class="part"><h3>${t}</h3><p>${esc(x)}</p><
 // 照臨床習慣排：問題放最前面，接著病史、檢查、處置
 const facts = c => `<div class="ask"><h3>想請教</h3><p>${esc(c.question)}</p></div>
   <dl class="facts"><div><dt>基本資料</dt><dd>${[c.species, c.breed, c.sex].filter(Boolean).map(esc).join('・')}・${esc(c.age)} 歲${c.weight ? `・${esc(c.weight)} 公斤` : ''}</dd></div>
-  <div><dt>類型</dt><dd>${esc(c.kind)}</dd></div><div><dt>病程</dt><dd>${esc(c.duration) || '未填'}</dd></div></dl>
+  <div><dt>科別</dt><dd>${esc(c.kind)}</dd></div><div><dt>病程</dt><dd>${esc(c.duration) || '未填'}</dd></div></dl>
   ${part('病史與用藥', c.history)}${part('理學檢查', c.exam)}${c.files?.length ? filesView(c.files) : c.labs?.length ? `<section class="part"><h3>檢驗數值</h3>${labTable(c.labs)}</section>` : ''}${part('其他檢查與結果', c.tests)}${part('試過的處置與反應', c.tried)}${part('已經排除', c.ruled)}`;
 const steps = n => `<ol class="steps" aria-label="求助進度">${['上傳病例', 'AI 整理', '相似病例', '公開求助'].map((t, i) => `<li class="${i < n ? 'done' : i === n ? 'now' : ''}" ${i === n ? 'aria-current="step"' : ''}><span>${i + 1}</span>${t}</li>`).join('')}</ol>`;
 const STATUS = { open: '等待回覆', talking: '討論中', closed: '已結束' };
@@ -73,14 +85,15 @@ const board = () => { const o = { open: 0, talking: 1, closed: 2 }; return S.pos
 V.board = () => {
   const ps = board().filter(p => bkind === '全部' || p.kind === bkind);
   return `<div class="head"><div><h1>求助版</h1><p class="lead">所有獸醫的求助都在這裡，看到能幫忙的就回覆。</p></div><button class="btn" data-go="new">我要求助</button></div>
-  <div class="chips">${['全部', ...KINDS].map(k => `<button data-bkind="${k}" aria-pressed="${k === bkind}">${k}</button>`).join('')}</div>
-  ${ps.length ? `<ul class="list">${ps.map(row).join('')}</ul>` : '<p class="empty">這一類目前沒有求助。</p>'}`;
+  <div class="chips">${['全部', ...inUse(board())].map(k => `<button data-bkind="${k}" aria-pressed="${k === bkind}">${k}</button>`).join('')}</div>
+  ${ps.length ? `<ul class="list">${ps.map(row).join('')}</ul>` : '<p class="empty">這一科目前沒有求助。</p>'}`;
 };
+const cnt = k => library().filter(c => c.kind === k).length;
 V.home = () => {
   const mine = S.posts.filter(p => p.vet === S.user && p.consent), inv = board().filter(p => p.vet !== S.user && p.status !== 'closed');
   return `<section class="hero"><div><h1>遇到棘手病例，<br>不必一個人想辦法</h1><p>先看看有沒有人遇過類似的情況，再發到求助版，讓所有獸醫一起幫忙。</p>
     <button class="btn" data-go="new">我要求助</button> <button class="btn ghost" data-go="library">查病例庫</button></div>
-    <ul class="kinds">${KINDS.slice(0, 4).map(k => `<li><button data-kind="${k}"><b>${k}</b><span>${library().filter(c => c.kind === k).length} 個病例</span></button></li>`).join('')}</ul></section>
+    <ul class="kinds">${inUse(library()).sort((a, b) => cnt(b) - cnt(a)).slice(0, 4).map(k => `<li><button data-kind="${k}"><b>${k}</b><span>${library().filter(c => c.kind === k).length} 個病例</span></button></li>`).join('')}</ul></section>
   <section><h2>我的求助</h2>${mine.length ? `<ul class="list">${mine.map(row).join('')}</ul>` : '<p class="empty">還沒有求助。遇到沒有把握的病例時，按「我要求助」開始。</p>'}</section>
   <section><div class="head"><h2>大家正在求助</h2><button class="link" data-go="board">看全部</button></div>${inv.length ? `<ul class="list">${inv.sort((a, b) => b.invited.includes(S.user) - a.invited.includes(S.user)).slice(0, 3).map(row).join('')}</ul>` : '<p class="empty">目前沒有等待回覆的病例。</p>'}</section>`;
 };
@@ -100,7 +113,7 @@ V.new = () => {
     <div class="row">${f('age', '年齡（歲）', '9', 'type="number" min="0" max="35" step="0.5" required')}${f('weight', '體重（公斤）' + opt, '4.1', 'type="number" min="0" max="120" step="0.1"')}${sel('sex', '性別' + opt, ['公', '公（已結紮）', '母', '母（已結紮）'], '未填')}</div>
    </fieldset>
    <fieldset><legend>病況</legend>
-    <div class="row">${sel('kind', '想問哪一類', KINDS, '請選擇')}${f('duration', '病程' + opt, '六週')}</div>
+    <div class="row"><label class="f">想問哪一科<select name="kind"><option value="">請選擇，不確定就選一般內科</option>${Object.entries(DEPTS).map(([g, l]) => `<optgroup label="${g}">${l.map(x => `<option ${d.kind === x ? 'selected' : ''}>${x}</option>`).join('')}</optgroup>`).join('')}</select></label>${f('duration', '病程' + opt, '六週')}</div>
     ${f('symptoms', '主要問題', '一句話，例如：反覆發燒，貧血與血小板偏低，治療無效')}
     ${area('history', '病史與用藥' + opt, '過去疾病、目前用藥、生活環境')}
     ${area('exam', '理學檢查' + opt, '體溫、心跳、呼吸、黏膜、觸診等')}
@@ -250,7 +263,7 @@ V.ask = () => {
   const t = AI.tidy(withFiles(S.draft)), rs = AI.recommend(t, VETS, library(), S.user);
   return `${steps(3)}<h1>發到求助版</h1><p class="lead">平台上所有獸醫都看得到，也都能回覆。</p><form id="af">
    <div class="note preview"><b>${esc(summary(t))}</b><p>${esc(t.question)}</p></div>
-   <h2>順便通知可能幫得上忙的人${rs.length ? '' : '：目前沒有合適的推薦'}</h2><p class="hint">AI 依專長和處理過的病例推薦。不勾也可以，其他獸醫一樣看得到。</p><ul class="vets">${rs.map((r, i) => `<li><label><input type="checkbox" name="v" value="${r.v.id}" ${i < 2 ? 'checked' : ''}><span class="av">${r.v.name[0]}</span><span class="grow"><b>${r.v.name}</b><span>${r.why.join('、')}</span></span></label></li>`).join('')}</ul>
+   <h2>通知進修${esc(t.kind)}的獸醫</h2><p class="hint">${rs.length ? '不勾也可以，其他獸醫一樣看得到。' : '目前沒有進修這一科的獸醫，發出後所有獸醫一樣看得到，也都能回覆。'}</p><ul class="vets">${rs.map(r => `<li><label><input type="checkbox" name="v" value="${r.v.id}" checked><span class="av">${r.v.name[0]}</span><span class="grow"><b>${r.v.name}</b><span>${r.why.join('、')}</span></span></label></li>`).join('')}</ul>
    <div class="acts"><button class="btn">公開求助</button><button type="button" class="btn ghost" data-go="similar">回到相似病例</button></div></form>`;
 };
 
@@ -272,8 +285,23 @@ V.post = () => {
    <div><h2>討論</h2>${p.invited.length ? `<p class="hint">已通知：${p.invited.map(nameOf).join('、')}</p>` : ''}
     <ul class="talk">${p.replies.map((r, i) => reply(p, r, i, own)).join('') || '<li class="empty">還沒有回覆。</li>'}</ul>
     ${closed ? `<div class="note"><b>結果</b><p>${esc(p.action)}。${esc(p.result)}</p></div>` : own ? `<form id="rf"><label class="f">補充說明<textarea name="text" rows="3" required placeholder="回答追問，或補上新的檢查結果"></textarea></label><button class="btn">送出</button></form>` : answer()}
-    ${own ? `<hr><h2>給飼主的說明</h2><form id="of"><label class="f">飼主會在手機上看到<textarea name="note" rows="2" placeholder="例如：已請其他獸醫一起看片子，回診時跟您說明。">${esc(p.ownerNote)}</textarea></label><button class="btn ghost sm">更新說明</button></form>${closed ? '' : '<hr><button class="btn ghost" data-go="close" data-id="' + p.id + '">病例有結果了，整理成新病例</button>'}` : ''}
+    ${own ? `<hr><h2>給飼主的說明</h2><form id="of"><label class="f">飼主會在手機上看到<textarea name="note" rows="2" placeholder="例如：已請其他獸醫一起看片子，回診時跟您說明。">${esc(p.ownerNote)}</textarea></label><button class="btn ghost sm">更新說明</button></form><hr><h2>需要轉診嗎</h2><p class="hint">把這個病例整理成一份，交給接手的醫院。</p><button class="btn ghost" data-go="refer" data-id="${p.id}">產生轉診摘要</button>${closed ? '' : '<hr><button class="btn ghost" data-go="close" data-id="' + p.id + '">病例有結果了，整理成新病例</button>'}` : ''}
    </div></div>`;
+};
+
+// 轉診摘要：把已經整理好的病例排成可以列印的一份。聯絡資料只用來列印，不儲存
+V.refer = () => {
+  const p = post(S.id); if (!p || p.vet !== S.user || !p.consent) return V.home();
+  const line = (k, l) => `<label class="f">${l}<input name="${k}" autocomplete="off"></label>`, imgs = (p.files || []).filter(f => f.img), says = p.replies.filter(r => r.type === 'advice' && r.by !== p.vet);
+  return `<div class="noprint"><button class="link" data-go="post" data-id="${p.id}">回到病例</button></div><h1>轉診摘要</h1><p class="hint noprint">填好後列印，或在列印畫面選「另存為 PDF」。聯絡資料只會印出來，不會存在平台。</p>
+  <form id="ref" class="refer"><div class="row">${line('to', '轉往醫院／醫師')}${line('from', '原診所／電話')}${line('own', '飼主姓名／電話')}</div>
+   <label class="f">想請對方處理的問題<textarea name="want" rows="3">${esc(p.question)}</textarea></label></form>
+  <dl class="facts"><div><dt>毛孩</dt><dd>${[p.pet, p.species, p.breed, p.sex].filter(Boolean).map(esc).join('・')}・${esc(p.age)} 歲${p.weight ? `・${esc(p.weight)} 公斤` : ''}</dd></div><div><dt>主要問題</dt><dd>${esc(p.symptoms)}</dd></div><div><dt>病程</dt><dd>${esc(p.duration) || '未填'}</dd></div><div><dt>原獸醫</dt><dd>${nameOf(p.vet)}</dd></div></dl>
+  ${part('病史與用藥', p.history)}${part('理學檢查', p.exam)}${part('其他檢查與結果', p.tests)}${part('試過的處置與反應', p.tried)}${part('已經排除', p.ruled)}
+  ${p.files?.length ? filesView(p.files.map(f => ({ ...f, img: '' }))) : p.labs?.length ? `<section class="part"><h3>檢驗數值</h3>${labTable(p.labs)}</section>` : ''}
+  ${says.length ? `<section class="part"><h3>同行討論過的方向</h3><ul class="says">${says.map(r => `<li>${esc([r.text, r.next && `下一步：${r.next}`, r.risk && `注意：${r.risk}`].filter(Boolean).join(' '))}</li>`).join('')}</ul></section>` : ''}
+  ${p.img || imgs.length ? `<section class="part att"><h3>附件</h3><div>${p.img ? `<figure>${film(p.img, p.mark, '病例影像')}<figcaption>影像</figcaption></figure>` : ''}${imgs.map(f => `<figure><img data-img="${esc(f.img)}" alt="${esc(f.type)}"><figcaption>${esc(f.type)}　${day(f.date)}</figcaption></figure>`).join('')}</div></section>` : ''}
+  <p class="disc">${DISC}</p><div class="noprint acts"><button class="btn" id="print">列印／存成 PDF</button></div>`;
 };
 
 V.close = () => {
@@ -285,7 +313,7 @@ V.close = () => {
 };
 
 let q = '', kind = '全部';
-V.library = () => `<h1>病例庫</h1><form id="lf" class="search" role="search"><label class="sr" for="q">用平常的說法找病例</label><input id="q" value="${esc(q)}" placeholder="用症狀或檢驗結果找，例如：貓貧血，血小板偏低"><button class="btn">搜尋</button></form><div class="chips">${['全部', ...KINDS].map(k => `<button data-kind="${k}" aria-pressed="${k === kind}">${k}</button>`).join('')}</div><div id="res"></div>`;
+V.library = () => `<h1>病例庫</h1><form id="lf" class="search" role="search"><label class="sr" for="q">用平常的說法找病例</label><input id="q" value="${esc(q)}" placeholder="用症狀或檢驗結果找，例如：貓貧血，血小板偏低"><button class="btn">搜尋</button></form><div class="chips">${['全部', ...inUse(library())].map(k => `<button data-kind="${k}" aria-pressed="${k === kind}">${k}</button>`).join('')}</div><div id="res"></div>`;
 function results() {
   const { want, hits } = AI.searchText(q, library().filter(c => kind === '全部' || c.kind === kind));
   $('#res').innerHTML = `<p class="lead">${q ? `${want.length ? `理解為：${want.map(w => `<span class="tag">${w}</span>`).join(' ')}　` : ''}找到 ${hits.length} 個病例` : `共 ${hits.length} 個病例`}</p>` +
@@ -339,7 +367,7 @@ const readForm = () => { const f = $('#nf'); if (!f) return; const o = Object.fr
 /* ---------- 繪製與事件 ---------- */
 function render() {
   const me = ACCOUNTS.find(a => a.id === S.user); if (!me) S.user = null;
-  $('.who').hidden = !me; $('#me').textContent = me ? `${me.name}（${me.role}）` : '';
+  $('.who').hidden = !me; $('#me').textContent = me ? me.name + (me.role && me.id !== 'owner' ? `（${me.role}）` : '') : '';
   const nav = !me || isOwner() ? [] : [['home', '首頁'], ['board', '求助版'], ['new', '我要求助'], ['files', '報告夾'], ['library', '病例庫']];
   $('#nav').innerHTML = nav.map(([v, t]) => `<button data-go="${v}" ${S.view === v ? 'aria-current="page"' : ''}>${t}</button>`).join('');
   let v = !me ? 'login' : isOwner() ? 'owner' : (V[S.view] && !['owner', 'login'].includes(S.view) ? S.view : 'home');
@@ -366,6 +394,7 @@ document.addEventListener('click', e => {
   if (t.dataset.ftype) { ftype = t.dataset.ftype; return render(); }
   if (t.dataset.askpet) { if (S.draft?.symptoms && S.draft.pet !== t.dataset.askpet && !confirm('你有一份還沒送出的求助，要改成新的嗎？')) return; const n = t.dataset.askpet; if (S.draft?.pet !== n) S.draft = { species: '貓', pet: n, by: S.user }; S.draft.files = myFiles().filter(f => f.pet === n && f.type !== '參考表').map(f => f.id); return go('new'); }
   if (t.id === 'typed') { readForm(); const f = newFile({ type: '血球計數', pet: S.draft.pet || '', rows: [] }); (S.draft.files ||= []).push(f.id); return openFile(f.id); }
+  if (t.id === 'print') return print();
   if (t.id === 'back') { readFile(); return go(S.back === 'new' ? 'new' : 'files'); }
   if (t.id === 'addrow') { readFile(); const f = file(S.id); f.rows.push({ code: '', value: '', unit: '', lo: '', hi: '' }); f.ok = false; stay(); return $$('[data-k=code]').pop().focus(); }
   if (t.dataset.norow) { readFile(+t.dataset.norow); return stay(); }
@@ -393,7 +422,7 @@ document.addEventListener('submit', async e => {
   }
   if (f.id === 'nf') {
     readForm(); const d = S.draft, er = $('#err');
-    const m = [[d.age === '' || d.age == null, 'age', '請填年齡'], [!d.kind, 'kind', '請選擇想問哪一類'], [!d.symptoms?.trim(), 'symptoms', '請用一句話寫下主要問題'], [!d.question?.trim(), 'question', '請寫下想問的問題'], [!d.consent, 'consent', '需要先取得飼主同意，才能分享病例']].find(x => x[0]);
+    const m = [[d.age === '' || d.age == null, 'age', '請填年齡'], [!d.kind, 'kind', '請選擇想問哪一科'], [!d.symptoms?.trim(), 'symptoms', '請用一句話寫下主要問題'], [!d.question?.trim(), 'question', '請寫下想問的問題'], [!d.consent, 'consent', '需要先取得飼主同意，才能分享病例']].find(x => x[0]);
     if (m) { er.textContent = m[2]; f.elements[m[1]].focus(); return; }
     const fs = attached(d); if (fs.some(f => f.state === 'reading')) { er.textContent = '報告還在讀取，請稍等一下'; return; }
     if (fs.some(f => !f.ok)) { er.textContent = '還有報告沒核對，請點開確認數字，並把姓名、電話遮好'; return; }

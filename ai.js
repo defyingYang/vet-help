@@ -71,13 +71,15 @@ const AI = (() => {
 
   // 整理病例：遮住個資、統一格式、檢查缺漏
   const TEXTS = ['symptoms', 'history', 'exam', 'tests', 'tried', 'ruled', 'question', 'duration', 'breed'];
+  // 皮膚、眼、牙的照片不是 X 光，不拿來比對圈選位置
+  const isFilm = c => !!c.img && !['皮膚科', '眼科', '牙科'].includes(c.kind);
   function tidy(c) {
     const t = { ...c, labs: (c.labs || []).filter(r => r.code && r.value !== '') };
     for (const k of TEXTS) t[k] = mask((c[k] || '').trim());
     t.masked = TEXTS.some(k => t[k] !== (c[k] || '').trim());
     t.tags = signs(t);
-    const miss = [], film = c.kind === '影像判讀';
-    if (film && !c.img) miss.push('要判讀的影像');
+    const miss = [], film = isFilm(c);
+    if (c.kind === '影像診斷科' && !c.img) miss.push('要判讀的影像');
     else if (film && !c.mark) miss.push('在影像上圈出想問的地方');
     if (!c.weight) miss.push('最近一次體重');
     if (!t.duration) miss.push('持續多久');
@@ -89,7 +91,7 @@ const AI = (() => {
     if (!t.tried) miss.push('試過的處置與反應');
     if (!t.ruled) miss.push('已經排除的可能');
     if (t.tags.includes('貧血') && !t.files?.some(f => f.img) && !t.labs.some(r => r.code === 'RETIC')) miss.push('網狀紅血球（RETIC）');
-    if (c.kind === '皮膚外觀' && !c.img) miss.push('患部照片');
+    if (c.kind === '皮膚科' && !c.img) miss.push('患部照片');
     if (film && c.img && !/VD|DV|正位|三視角|兩個角度/.test(t.tests)) miss.push('其他角度的 X 光片（對側側位，或 VD／DV 正位）');
     t.missing = miss;
     return t;
@@ -126,7 +128,7 @@ const AI = (() => {
   const dice = (a, b) => a.length + b.length ? 2 * a.filter(x => b.includes(x)).length / (a.length + b.length) : 0;
 
   async function compare(q, c) {
-    const film = q.kind === '影像判讀' && c.kind === '影像判讀'; // 只有同為影像判讀才比影像
+    const film = isFilm(q) && isFilm(c) && q.mark && c.mark; // 兩邊都有圈出位置才比影像
     const [f, g] = film ? await Promise.all([features(q.img, q.mark), features(c.img, c.mark)]) : [];
     const qt = signs(q), ct = signs(c);
     const shared = qt.filter(x => ct.includes(x));
@@ -165,18 +167,8 @@ const AI = (() => {
     return { want, hits };
   }
 
-  // 推薦獸醫：看專長，也看實際處理過幾件類似病例
-  function recommend(q, vets, library, me) {
-    const tags = signs(q);
-    return vets.filter(v => v.id !== me).map(v => {
-      const n = library.filter(c => c.vet === v.id && c.species === q.species && dice(tags, signs(c)) >= .3).length;
-      const why = []; let s = n;
-      if (v.skills.includes(q.kind)) { s += 3; why.push(`擅長${q.kind}`); }
-      if (v.skills.includes(q.species + '科')) { s += 1.5; why.push(`擅長${q.species}科`); }
-      if (n) why.push(`處理過 ${n} 件類似病例`);
-      return { v, s, why };
-    }).filter(r => r.s > 0).sort((a, b) => b.s - a.s).slice(0, 3);
-  }
+  // 通知誰：只看有沒有進修這一科
+  const recommend = (q, vets, library, me) => vets.filter(v => v.id !== me && v.skills.includes(q.kind)).map(v => ({ v, why: [`進修：${v.skills.join('、')}`] }));
 
   // 結案草稿：只整理討論中出現過的內容，並標明是誰說的
   function draft(post, nameOf) {
