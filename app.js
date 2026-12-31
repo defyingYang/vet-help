@@ -373,10 +373,12 @@ V.owner = () => {
   return ps.map(p => {
     if (!p.consent) return `<div class="phone"><h1>${esc(p.pet || '毛孩')}的進度</h1><p class="note">您已撤回同意，病例已從平台撤下。有疑問請聯絡${nameOf(p.vet)}。</p></div>`;
     const st = [['已同意分享病例', 1], ['已發到平台，請其他獸醫一起看', 1], ['其他獸醫已回覆', p.replies.some(r => r.by !== p.vet)], [`${nameOf(p.vet)}已整理出結果`, p.status === 'closed']];
-    return `<div class="phone">${face(p)}<h1>${esc(p.pet || '毛孩')}的進度</h1><ol class="prog">${st.map(([t, d]) => `<li class="${d ? 'on' : ''}">${t}<span class="sr">${d ? '（完成）' : '（尚未完成）'}</span></li>`).join('')}</ol>
-     <div class="note"><b>${nameOf(p.vet)}的說明</b><p>${esc(p.ownerNote) || '還沒有新的說明。'}</p></div><p class="disc">${DISC}</p>
-     <h2>資料分享</h2><p>其他獸醫看得到影像和病況，看不到毛孩的名字、照片與您的個人資料。</p>
-     <details class="shared"><summary>看分享出去的內容</summary><p class="hint">這是其他獸醫看到的樣子。看不懂的地方，請直接問${nameOf(p.vet)}。</p>${big(p)}${facts(p)}</details><button class="btn ghost" data-withdraw="${p.id}">撤回同意</button></div>`;
+    return `<div class="phone wide">${face(p)}<h1>${esc(p.pet || '毛孩')}的進度</h1>
+     <div class="ocols"><ol class="prog">${st.map(([t, d]) => `<li class="${d ? 'on' : ''}">${t}<span class="sr">${d ? '（完成）' : '（尚未完成）'}</span></li>`).join('')}</ol>
+      <div><div class="note"><b>${nameOf(p.vet)}的說明</b><p>${esc(p.ownerNote) || '還沒有新的說明。'}</p></div>
+       <h2>資料分享</h2><p>其他獸醫看得到影像和病況，看不到毛孩的名字、照片與您的個人資料。</p><button class="btn ghost sm" data-withdraw="${p.id}">撤回同意</button></div></div>
+     <details class="shared"><summary>看分享出去的內容</summary><p class="hint">這是其他獸醫看到的樣子。看不懂的地方，請直接問${nameOf(p.vet)}。</p><div class="${p.img ? 'two' : ''}">${p.img ? `<div>${big(p)}</div>` : ''}<div>${facts(p)}</div></div></details>
+     <p class="disc">${DISC}</p></div>`;
   }).join('');
 };
 
